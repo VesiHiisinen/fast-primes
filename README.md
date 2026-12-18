@@ -112,7 +112,36 @@ npx fast-prime-search 0 1000000 max -f
 
 # Silent mode (no progress bar)
 npx fast-prime-search 0 1000000 max -s
+
+# Count-only mode: constant memory at ANY range size (no primes list)
+npx fast-prime-search 9000000000 11000000000 max -c
 ```
+
+## 🧮 Segmented sieve CPU engine
+
+The CPU backend is a **segmented sieve** (per-base-prime cursors, L1-resident
+24KB windows, transferable zero-copy results). It replaces the original
+trial-division kernel with a ~3x faster, memory-flat engine:
+
+| span, 4 threads (i5-6600K) | wall / rep | RAM |
+|---|---|---|
+| 1B ([10B, 11B]) | ~1.7 s | list mode ~370 MB |
+| 1B, count-only | ~1.7 s | ~120 MB total process |
+| 2B ([10B, 12B]), count-only | ~3.5 s | ~123 MB |
+| 90B accidental span, count-only | ~40 s | constant |
+
+- **Primes are still fully printable** in list mode (default): CLI `-f`
+  writes them to file, the API returns `result.primes`.
+- **`countOnly`** keeps memory a small constant at any span (the list path is
+  budget-guarded instead: `ListBudgetError` + `listBudgetBytes`).
+- **Fingerprint**: XOR-folded sample hash of the found primes; identical for
+  the same range across thread counts, scheduling and memory modes - use it
+  to verify counts without shipping 700M numbers around.
+
+Scheduler shootout and measurement protocol (pre-assignment vs shared-memory
+self-service, measured on two boxes):
+[research doc](https://markdown.pikselimaa.fi/v/ZGvXVPDpizfOAoIwA5x34w),
+repro scripts in `research/sieve-shootout/`.
 
 ## 📚 API Reference
 
@@ -126,8 +155,15 @@ Search for prime numbers in a range with configurable threading.
   - `threads`: `number | 'max'` - Thread count (default: 1, 'max' uses all logical CPUs)
   - `showProgress`: `boolean` - Show progress indicator (1 second updates)
   - `onProgress`: `(progress: SearchProgress) => void` - Progress callback
+  - `countOnly`: `boolean` - Return counts + fingerprint without materializing
+    the primes list; the CPU engine's memory stays a small constant at any
+    range size (result.primes will be empty)
+  - `listBudgetBytes`: `number` - cap for the materialized list in list mode;
+    runs over budget throw `ListBudgetError` before any worker spawns
+    (default: 2 GiB)
 
-**Returns:** `Promise<SearchResult>`
+**Returns:** `Promise<SearchResult>` - includes `fingerprint?: number`
+(XOR-folded sample hash of the found primes) in countOnly mode
 
 ### `searchPrimesFast(range, options?)`
 

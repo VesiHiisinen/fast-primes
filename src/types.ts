@@ -32,6 +32,18 @@ export interface PrimeSearchOptions {
    * - `'cpu'`           : Always use CPU worker_threads.
    */
   backend?: Backend;
+  /**
+   * Count-only mode: workers return counts + a fingerprint and never
+   * materialize the primes list. Makes the memory footprint a small
+   * constant at any range size (result.primes will be empty).
+   */
+  countOnly?: boolean;
+  /**
+   * List-mode budget in bytes for the materialized primes list. Runs whose
+   * estimated list exceeds this throw ListBudgetError before any worker
+   * spawns (default: 2 GiB). Ignored in countOnly mode.
+   */
+  listBudgetBytes?: number;
 }
 
 /**
@@ -52,7 +64,7 @@ export interface SearchProgress {
  * Result of a prime number search
  */
 export interface SearchResult {
-  /** Array of found prime numbers */
+  /** Array of found prime numbers (empty in countOnly mode) */
   primes: number[];
   /** Total count of primes found */
   count: number;
@@ -66,6 +78,8 @@ export interface SearchResult {
   backend?: 'cpu' | 'webgpu' | 'cuda';
   /** GPU device name when backend is 'webgpu' or 'cuda' */
   gpuDevice?: string;
+  /** XOR-folded sample fingerprint of the found primes (countOnly mode) */
+  fingerprint?: number;
 }
 
 /**
@@ -73,6 +87,25 @@ export interface SearchResult {
  */
 export interface WorkerData {
   range: Range;
+}
+
+/**
+ * Data for the segmented-sieve worker (src/sievingWorker.ts)
+ */
+export interface SievingWorkerData {
+  /** Slice start (this worker's static assignment) */
+  start: number;
+  /** Slice end */
+  end: number;
+  /** Assignment granularity for research harnesses (unused by the worker itself) */
+  segmentWidth: number;
+  /** GLOBAL range start - the fingerprint anchor */
+  rangeStart: number;
+  /** 'list' (default): message = transferred Float64Array of primes */
+  /** 'count': message = { count, fingerprint } */
+  mode?: 'list' | 'count';
+  /** Fingerprint sampling mask (default 8191 -> ~1/8192 of primes sampled) */
+  sampleMask?: number;
 }
 
 /**

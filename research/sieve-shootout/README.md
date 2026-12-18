@@ -1,3 +1,5 @@
+> This directory is research tooling, NOT part of the npm package (package.json `files` ships only dist/ + README + LICENSE). The shipped engine lives in `src/segmentedSieve.ts` + `src/sievingWorker.mjs`.
+
 # sieve-shootout
 
 Segmented-sieve scheduler shootout: **pre-assignment (A)** vs **shared-memory self-service

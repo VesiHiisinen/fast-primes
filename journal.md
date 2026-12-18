@@ -197,3 +197,29 @@ segmented-sieve kernel and a fair scheduler A/B harness.
 **Next:** optional: batch the fingerprint sample hash; integrate countRange into the
 library API. Full protocol + measurements: markdown.pikselimaa.fi doc v/ZGvXVPDpizfOAoIwA5x34w
 
+
+## [2026-12-18 15:25] - npm-ready integration of the segmented engine
+
+**Status:** Complete - library integrates the segmented sieve as its CPU engine;
+shootout moved to research/.
+**Files:**
+- `src/segmentedSieve.ts` - kernel class (collect/count ranges, fingerprint)
+- `src/sievingWorker.mjs` - raw .mjs worker (repo gpu pattern), postbuild-copied
+- `src/index.ts` - CPU path uses the segmented engine; new options: countOnly,
+  listBudgetBytes (ListBudgetError guard); results carry fingerprint in count mode
+- `src/cli.ts` - `-c/--count` flag; primes still printed/saved in list mode
+- `src/segmentedSieve.test.ts` - oracle element-identity, tiling independence,
+  fingerprint anchor consistency, count/list parity, budget guard tests
+- `research/sieve-shootout/` - moved from root; research-only, not in npm files
+
+**Decisions:**
+- ONE shipped scheduler (pre-assignment): the shootout showed uniform work
+  favors it; B (self-service) remains research-only
+- List-mode runs throw ListBudgetError (default 2 GiB) before spawning workers;
+  empirically caught an accidental ~90B-span run (count-only handled it at
+  constant memory: 3,663,006,321 primes, fingerprint d7a1c0ce)
+
+**Blockers:** none
+**Next:** bump package version + changelog on release decision; optional
+fingerprint hashing speedup
+
