@@ -6,7 +6,7 @@ High-performance prime number search using multithreading in TypeScript.
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
 
-> **Blazing fast prime number detection** using Node.js worker_threads and the 6k±1 wheel optimization.
+> **Blazing fast prime number search** using Node.js worker_threads and a segmented sieve engine (odd-only flag space, per-base-prime cursors, L1-resident windows).
 
 ## 🚀 Performance
 
@@ -82,7 +82,7 @@ GC-language competitor offers at these spans (count-only = constant ~120 MB).
 ✅ **V8's world-class JIT compiler** produces highly optimized machine code
 ✅ **Native multithreading** via worker_threads (no GIL like Python)
 ✅ **Zero-allocation hot paths** minimize GC pressure
-✅ **6k±1 wheel optimization** reduces checks by 66%
+✅ **Odd-only sieve space** - half the candidates ever touched, and composites are crossed out in aggregates by base primes - no candidate is individually tested
 ✅ **Type safety** catches bugs at compile time
 ✅ **Full hyperthreading support** - utilizes all logical CPUs
 
@@ -314,7 +314,7 @@ MIT License - see [LICENSE](LICENSE) file.
 
 ## 🙏 Acknowledgments
 
-- The 6k±1 wheel optimization is a well-known algorithm in number theory
+- The 6k±1 wheel is a classic (it still powers `isPrimeNumber(n)` and the research oracle); the range engine marks composites via a segmented sieve
 - Thanks to the Node.js team for worker_threads implementation
 - Inspired by the need for fast prime generation in JavaScript/TypeScript
 
