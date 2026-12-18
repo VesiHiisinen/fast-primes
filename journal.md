@@ -171,3 +171,29 @@ This is a **persistent memory** for AI coding agents working on the fast-prime-s
 - Monitor dawn-gpu/node-webgpu for new releases
 
 ---
+
+## [2026-12-18 13:10] - Segmented sieve scheduler shootout branch
+
+**Status:** Complete - new branch `segmented-sieve-shootout` with the redesigned
+segmented-sieve kernel and a fair scheduler A/B harness.
+**Files:**
+- `sieve-shootout/sieve-kernel.mjs` - segmented sieve (per-base cursors, L1 windows,
+  count-mode with value-space XOR fingerprint)
+- `sieve-shootout/worker-atomics.mjs`, `worker-preassign.mjs` - the two schedulers
+- `sieve-shootout/sweep.mjs` - alternating K-sweep runner with correctness gates
+- `sieve-shootout/trial-kernel-reference.mjs`, `README.md`
+
+**Decisions:**
+- Kernel redesigned from trial division to segmented sieve (trial division was CPU-hours
+  at 1B+ spans)
+- `--count-only` mode: workers return `{count, fingerprint}`, never materialize lists;
+  sampling is value-determined so it is tiling-independent (verified A-slice vs B-chunk)
+- Fingerprint anchor is the GLOBAL range start (decoupled from cursor start) - per-slice
+  anchors made A and B sample different subsets
+- Correctness anchor runs before any timing; caught 2 real bugs in one day
+  (fractional window count at odd closes; fingerprint anchor split)
+
+**Blockers:** none
+**Next:** optional: batch the fingerprint sample hash; integrate countRange into the
+library API. Full protocol + measurements: markdown.pikselimaa.fi doc v/ZGvXVPDpizfOAoIwA5x34w
+
