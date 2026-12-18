@@ -1,6 +1,12 @@
 import { Worker } from 'worker_threads';
 import path from 'path';
 import os from 'os';
+import { fileURLToPath } from 'url';
+import {
+  estimatePrimeCount,
+  ListBudgetError,
+  LIST_BUDGET_BYTES_DEFAULT,
+} from './segmentedSieve.js';
 import type { Range, PrimeSearchOptions, SearchResult, SearchProgress } from './types.js';
 
 export const getPhysicalCores = (): number => {
@@ -29,7 +35,14 @@ export const searchPrimes = async (
   range: Range,
   options: PrimeSearchOptions = {}
 ): Promise<SearchResult> => {
-  const { threads: threadOption = 1, showProgress = false, onProgress, backend = 'auto' } = options;
+  const {
+    threads: threadOption = 1,
+    showProgress = false,
+    onProgress,
+    backend = 'auto',
+    countOnly = false,
+    listBudgetBytes,
+  } = options;
 
   // ------------------------------------------------------------------
   // GPU path
@@ -63,8 +76,23 @@ export const searchPrimes = async (
   let threads = threadOption === 'max' ? numPhysicalCores : threadOption || 1;
   threads = Math.min(threads, numPhysicalCores);
 
-  // Worker path - assume we're in dist/ directory
-  const workerPath = path.join(process.cwd(), 'dist', 'worker.js');
+  // List-mode guard: refuse ranges whose materialized primes list would blow
+  // past the budget - before any worker spawns. Count-only mode is exempt.
+  if (!countOnly) {
+    const estBytes = estimatePrimeCount(range.start, range.end) * 8;
+    const budget = listBudgetBytes ?? LIST_BUDGET_BYTES_DEFAULT;
+    if (estBytes > budget) {
+      throw new ListBudgetError(
+        `Estimated primes list ~${(estBytes / 1073741824).toFixed(1)} GiB exceeds the ` +
+          `list budget of ${(budget / 1073741824).toFixed(1)} GiB ` +
+          `(range ${range.start}..${range.end}). ` +
+          `Use { countOnly: true } for constant-memory counting, or raise listBudgetBytes.`
+      );
+    }
+  }
+
+  // Worker path - resolved relative to this module (same dir after tsc)
+  const workerPath = path.join(path.dirname(fileURLToPath(import.meta.url)), 'sievingWorker.mjs');
   const threadRanges = calculateThreadRanges(range, threads);
 
   let loops = 0;
@@ -99,14 +127,25 @@ export const searchPrimes = async (
 
   const startTime = Date.now();
 
+  interface CountMessage {
+    count: number;
+    fingerprint: number;
+  }
+
   const workerPromises = threadRanges.map(
     threadRange =>
-      new Promise<number[]>((resolve, reject) => {
-        const worker = new Worker(workerPath, { workerData: { range: threadRange } });
-
-        worker.on('message', (primes: number[]) => {
-          resolve(primes);
+      new Promise<unknown>((resolve, reject) => {
+        const worker = new Worker(workerPath, {
+          workerData: {
+            start: threadRange.start,
+            end: threadRange.end,
+            segmentWidth: 262144,
+            rangeStart: range.start,
+            mode: countOnly ? 'count' : 'list',
+          },
         });
+
+        worker.on('message', resolve);
 
         worker.on('error', reject);
 
@@ -120,7 +159,6 @@ export const searchPrimes = async (
 
   try {
     const results = await Promise.all(workerPromises);
-    const primes = results.flat().sort((a, b) => a - b);
     const duration = Date.now() - startTime;
 
     if (intervalId) {
@@ -130,15 +168,39 @@ export const searchPrimes = async (
       }
     }
 
-    const primesPerMinute = (primes.length / (duration / 1000)) * 60;
+    const isCount = !(results[0] instanceof Float64Array);
+    let count: number;
+    let primes: number[] = [];
+    let fingerprint: number | undefined;
+
+    if (isCount) {
+      const msgs = results as CountMessage[];
+      count = msgs.reduce((sum, r) => sum + r.count, 0);
+      fingerprint = (msgs.reduce((acc, r) => acc ^ r.fingerprint, 0) & 0xffffffff) >>> 0;
+    } else {
+      let total = 0;
+      for (const r of results as Float64Array[]) total += r.length;
+      const all = new Float64Array(total);
+      let p = 0;
+      for (const r of results as Float64Array[]) {
+        all.set(r, p);
+        p += r.length;
+      }
+      all.sort();
+      count = total;
+      primes = Array.from(all);
+    }
+
+    const primesPerMinute = (count / (duration / 1000)) * 60;
 
     return {
       primes,
-      count: primes.length,
+      count,
       duration,
       primesPerMinute,
       threads,
       backend: 'cpu',
+      ...(fingerprint !== undefined ? { fingerprint } : {}),
     };
   } catch (error) {
     if (intervalId) clearInterval(intervalId);

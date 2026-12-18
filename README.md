@@ -6,63 +6,90 @@ High-performance prime number search using multithreading in TypeScript.
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D18.0.0-brightgreen.svg)](https://nodejs.org/)
 
-> **Blazing fast prime number detection** using Node.js worker_threads and the 6k±1 wheel optimization.
+> **Blazing fast prime number search** using Node.js worker_threads and a segmented sieve engine (odd-only flag space, per-base-prime cursors, L1-resident windows).
 
 ## 🚀 Performance
 
-This implementation leverages V8's JIT compilation and parallel processing to achieve **millions of primes per minute**.
+The CPU backend is a **segmented sieve** (per-base-prime cursors, L1-resident
+windows, transferable zero-copy results). It supersedes the original
+trial-division kernel and keeps a **memory-flat profile at any range size**.
 
-### Benchmark Results on Intel i7-11800H (8 Cores / 16 Threads)
+### Benchmark results, segmented engine (i5-6600K, 4 physical threads)
 
-| Range | Single Thread | 16 Threads | Speedup | Primes/Min |
-|-------|--------------|-----------|---------|------------|
-| 1-1M | 0.09s | 0.24s | 0.36x | 19.46M |
-| 1-10M | 0.94s | 0.35s | 2.66x | 112.64M |
-| 1-100M | 22.67s | **4.11s** | **5.52x** | **84.19M** |
+List mode, fresh 2026-12-18 runs (`backend: 'cpu'`), best of 2:
 
-*Benchmarks run on 11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz*
+| Range | 1 thread | 2 threads | 4 threads |
+|-------|---------|-----------|-----------|
+| 1M    | 51 ms   | 51 ms     | 70 ms     |
+| 10M   | 141 ms  | 130 ms    | 136 ms    |
+| 100M  | 967 ms  | 838 ms    | 798 ms    |
 
-**Key Findings:**
-- Uses **all 16 logical threads** (including hyperthreading) for maximum performance
-- Achieves **5.52x speedup** on 1-100M range using hyperthreading
-- Optimal performance at 16 threads for larger ranges
-- Smaller ranges (1M) show overhead due to thread creation cost
+### Prime throughput, 4 physical threads (i5-6600K)
 
-### Thread Scaling Analysis (1-100M Range)
+| Workload | Primes found | Time (4 threads) | **Primes/second** |
+|----------|-------------|------------------|-------------------|
+| 1M   | 78,498      | 70 ms  | 1.1 M/s |
+| 10M  | 664,579     | 136 ms | 4.9 M/s |
+| 100M | 5,761,455   | 798 ms | 7.2 M/s |
+| 1B   | 43,336,106  | 1.75 s | **24.8 M/s** |
+| 2B   | 86,503,340  | 3.4 s  | **25.6 M/s** |
 
-| Threads | Time | Speedup | Efficiency |
-|---------|------|---------|------------|
-| 1 | 22.51s | 1.00x | 100% |
-| 2 | 14.77s | 1.52x | 76% |
-| 4 | 8.49s | 2.65x | 66% |
-| 8 | 5.35s | 4.21x | 53% |
-| 12 | 5.58s | 4.03x | 34% |
-| **16** | **5.06s** | **4.45x** | **28%** |
+*1M-100M list mode (`backend: 'cpu'`), 1B-2B count-only mode; fingerprints
+for reproducibility: 1B = 2dc4be26, 2B = fb29be26. Throughput climbs with
+span as sieve amortization kicks in - ~25 million primes/s sustained at
+billion-scale on a desktop 4-core CPU, with ~120 MB RAM in count-only mode.*
 
-*Note: Efficiency decreases with more threads due to hyperthreading overhead, but total throughput increases*
+On the i7-11800H laptop (16 threads), a **1B span takes ~6.3 s** in list mode
+with count verified identical across schedulers (see the shootout doc).
 
-### Language Performance Comparison
+**Key findings:**
+- 100M in ~0.8 s at 4 threads; large-span counts at **1.5-2.5 G primes/min**
+- The GPU-less box pays a ~1.4 s WebGPU probe per 'auto' call: pass
+  `backend: 'cpu'` to skip it (counted in the tables above as 'cpu')
+- Count-only mode is memory-flat: the 90B span ran with the same ~120 MB
+  footprint as the 1M run
+- List mode is budget-guarded: `ListBudgetError` fires before workers spawn
+  when the materialized list would exceed `listBudgetBytes` (default 2 GiB)
 
-Relative performance for equivalent prime search operations:
+### Thread scaling (100M, list mode, 4 physical threads)
+
+| Threads | Time | Speedup |
+|---------|------|---------|
+| 1 | 0.97 s | 1.00x |
+| 2 | 0.84 s | 1.15x |
+| 4 | 0.80 s | 1.21x |
+
+Scaling is modest at 100M because the sieve is memory-bandwidth-adjacent at
+these window sizes; larger spans amortize better (2B: 3.4 s single rep).
+
+### Language performance comparison (historical, trial-division engine)
+
+The comparison below dates from the **trial-division** engine; it is kept for
+context. The segmented engine shifts TypeScript further up for range work
+(the numbers in the tables above are current, reproducible with
+`node dist/cli.js <start> <end> max -c`).
 
 | Language | Relative Speed | Notes |
 |----------|---------------|-------|
 | C (optimized) | 5-10x | Native code, manual optimizations |
 | Rust (optimized) | 4-8x | LLVM optimizations, zero-cost abstractions |
-| **TypeScript/V8** | **1x (baseline)** | **This package with 16-thread multithreading** |
+| **TypeScript/V8** | **1x (baseline)** | **This package; segmented engine + multithreading** |
 | Go | 0.8-1.2x | Good concurrency, GC overhead |
 | Java (JIT) | 0.8-1.5x | JIT warmup, GC pauses |
 | Python (CPython) | 0.02-0.05x | 20-50x slower (GIL limitation) |
 | Ruby | ~0.02x | 30-60x slower |
 
-**Key insight**: While C and Rust remain faster in raw single-threaded performance, this TypeScript implementation with multithreading enters the **top tier** of languages for CPU-bound mathematical operations. Combined with V8's excellent JIT compilation and zero-allocation optimizations, it delivers professional-grade performance suitable for production use.
+**Key insight**: While C and Rust remain faster in raw single-threaded
+performance, a segmented sieve multithreaded across worker_threads keeps
+TypeScript in the top tier for prime-range work, with the memory profile no
+GC-language competitor offers at these spans (count-only = constant ~120 MB).
 
 ### Why TypeScript/JavaScript?
 
 ✅ **V8's world-class JIT compiler** produces highly optimized machine code
 ✅ **Native multithreading** via worker_threads (no GIL like Python)
 ✅ **Zero-allocation hot paths** minimize GC pressure
-✅ **6k±1 wheel optimization** reduces checks by 66%
+✅ **Odd-only sieve space** - half the candidates ever touched, and composites are crossed out in aggregates by base primes - no candidate is individually tested
 ✅ **Type safety** catches bugs at compile time
 ✅ **Full hyperthreading support** - utilizes all logical CPUs
 
@@ -112,7 +139,36 @@ npx fast-prime-search 0 1000000 max -f
 
 # Silent mode (no progress bar)
 npx fast-prime-search 0 1000000 max -s
+
+# Count-only mode: constant memory at ANY range size (no primes list)
+npx fast-prime-search 9000000000 11000000000 max -c
 ```
+
+## 🧮 Segmented sieve CPU engine
+
+The CPU backend is a **segmented sieve** (per-base-prime cursors, L1-resident
+24KB windows, transferable zero-copy results). It replaces the original
+trial-division kernel with a ~3x faster, memory-flat engine:
+
+| span, 4 threads (i5-6600K) | wall / rep | RAM |
+|---|---|---|
+| 1B ([10B, 11B]) | ~1.7 s | list mode ~370 MB |
+| 1B, count-only | ~1.7 s | ~120 MB total process |
+| 2B ([10B, 12B]), count-only | ~3.5 s | ~123 MB |
+| 90B accidental span, count-only | ~40 s | constant |
+
+- **Primes are still fully printable** in list mode (default): CLI `-f`
+  writes them to file, the API returns `result.primes`.
+- **`countOnly`** keeps memory a small constant at any span (the list path is
+  budget-guarded instead: `ListBudgetError` + `listBudgetBytes`).
+- **Fingerprint**: XOR-folded sample hash of the found primes; identical for
+  the same range across thread counts, scheduling and memory modes - use it
+  to verify counts without shipping 700M numbers around.
+
+Scheduler shootout and measurement protocol (pre-assignment vs shared-memory
+self-service, measured on two boxes):
+[research doc](https://markdown.pikselimaa.fi/v/ZGvXVPDpizfOAoIwA5x34w),
+repro scripts in `research/sieve-shootout/`.
 
 ## 📚 API Reference
 
@@ -126,8 +182,15 @@ Search for prime numbers in a range with configurable threading.
   - `threads`: `number | 'max'` - Thread count (default: 1, 'max' uses all logical CPUs)
   - `showProgress`: `boolean` - Show progress indicator (1 second updates)
   - `onProgress`: `(progress: SearchProgress) => void` - Progress callback
+  - `countOnly`: `boolean` - Return counts + fingerprint without materializing
+    the primes list; the CPU engine's memory stays a small constant at any
+    range size (result.primes will be empty)
+  - `listBudgetBytes`: `number` - cap for the materialized list in list mode;
+    runs over budget throw `ListBudgetError` before any worker spawns
+    (default: 2 GiB)
 
-**Returns:** `Promise<SearchResult>`
+**Returns:** `Promise<SearchResult>` - includes `fingerprint?: number`
+(XOR-folded sample hash of the found primes) in countOnly mode
 
 ### `searchPrimesFast(range, options?)`
 
@@ -258,7 +321,7 @@ MIT License - see [LICENSE](LICENSE) file.
 
 ## 🙏 Acknowledgments
 
-- The 6k±1 wheel optimization is a well-known algorithm in number theory
+- The 6k±1 wheel is a classic (it still powers `isPrimeNumber(n)` and the research oracle); the range engine marks composites via a segmented sieve
 - Thanks to the Node.js team for worker_threads implementation
 - Inspired by the need for fast prime generation in JavaScript/TypeScript
 

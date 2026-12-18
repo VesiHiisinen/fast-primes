@@ -171,3 +171,71 @@ This is a **persistent memory** for AI coding agents working on the fast-prime-s
 - Monitor dawn-gpu/node-webgpu for new releases
 
 ---
+
+## [2026-12-18 13:10] - Segmented sieve scheduler shootout branch
+
+**Status:** Complete - new branch `segmented-sieve-shootout` with the redesigned
+segmented-sieve kernel and a fair scheduler A/B harness.
+**Files:**
+- `sieve-shootout/sieve-kernel.mjs` - segmented sieve (per-base cursors, L1 windows,
+  count-mode with value-space XOR fingerprint)
+- `sieve-shootout/worker-atomics.mjs`, `worker-preassign.mjs` - the two schedulers
+- `sieve-shootout/sweep.mjs` - alternating K-sweep runner with correctness gates
+- `sieve-shootout/trial-kernel-reference.mjs`, `README.md`
+
+**Decisions:**
+- Kernel redesigned from trial division to segmented sieve (trial division was CPU-hours
+  at 1B+ spans)
+- `--count-only` mode: workers return `{count, fingerprint}`, never materialize lists;
+  sampling is value-determined so it is tiling-independent (verified A-slice vs B-chunk)
+- Fingerprint anchor is the GLOBAL range start (decoupled from cursor start) - per-slice
+  anchors made A and B sample different subsets
+- Correctness anchor runs before any timing; caught 2 real bugs in one day
+  (fractional window count at odd closes; fingerprint anchor split)
+
+**Blockers:** none
+**Next:** optional: batch the fingerprint sample hash; integrate countRange into the
+library API. Full protocol + measurements: markdown.pikselimaa.fi doc v/ZGvXVPDpizfOAoIwA5x34w
+
+
+## [2026-12-18 15:25] - npm-ready integration of the segmented engine
+
+**Status:** Complete - library integrates the segmented sieve as its CPU engine;
+shootout moved to research/.
+**Files:**
+- `src/segmentedSieve.ts` - kernel class (collect/count ranges, fingerprint)
+- `src/sievingWorker.mjs` - raw .mjs worker (repo gpu pattern), postbuild-copied
+- `src/index.ts` - CPU path uses the segmented engine; new options: countOnly,
+  listBudgetBytes (ListBudgetError guard); results carry fingerprint in count mode
+- `src/cli.ts` - `-c/--count` flag; primes still printed/saved in list mode
+- `src/segmentedSieve.test.ts` - oracle element-identity, tiling independence,
+  fingerprint anchor consistency, count/list parity, budget guard tests
+- `research/sieve-shootout/` - moved from root; research-only, not in npm files
+
+**Decisions:**
+- ONE shipped scheduler (pre-assignment): the shootout showed uniform work
+  favors it; B (self-service) remains research-only
+- List-mode runs throw ListBudgetError (default 2 GiB) before spawning workers;
+  empirically caught an accidental ~90B-span run (count-only handled it at
+  constant memory: 3,663,006,321 primes, fingerprint d7a1c0ce)
+
+**Blockers:** none
+**Next:** bump package version + changelog on release decision; optional
+fingerprint hashing speedup
+
+
+## [2026-12-18 15:40] - README performance section rewritten for the segmented engine
+
+**Status:** Complete
+**Files:** `README.md` (Performance section: fresh i5-6600K tables, thread
+scaling, legacy-annotated language comparison, guard + fingerprint notes)
+
+**Decisions:**
+- Fresh benchmark numbers measured with `backend: 'cpu'` (auto mode pays a
+  ~1.4s WebGPU probe on GPU-less boxes - documented in "Key findings")
+- Language comparison table kept but explicitly labeled historical
+  (trial-division era)
+- 90B accidental-range datapoint included (count-only, constant memory)
+
+**Blockers:** none
+**Next:** (none)
