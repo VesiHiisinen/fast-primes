@@ -223,3 +223,19 @@ shootout moved to research/.
 **Next:** bump package version + changelog on release decision; optional
 fingerprint hashing speedup
 
+
+## [2026-12-18 15:40] - README performance section rewritten for the segmented engine
+
+**Status:** Complete
+**Files:** `README.md` (Performance section: fresh i5-6600K tables, thread
+scaling, legacy-annotated language comparison, guard + fingerprint notes)
+
+**Decisions:**
+- Fresh benchmark numbers measured with `backend: 'cpu'` (auto mode pays a
+  ~1.4s WebGPU probe on GPU-less boxes - documented in "Key findings")
+- Language comparison table kept but explicitly labeled historical
+  (trial-division era)
+- 90B accidental-range datapoint included (count-only, constant memory)
+
+**Blockers:** none
+**Next:** (none)

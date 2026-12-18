@@ -10,52 +10,72 @@ High-performance prime number search using multithreading in TypeScript.
 
 ## 🚀 Performance
 
-This implementation leverages V8's JIT compilation and parallel processing to achieve **millions of primes per minute**.
+The CPU backend is a **segmented sieve** (per-base-prime cursors, L1-resident
+windows, transferable zero-copy results). It supersedes the original
+trial-division kernel and keeps a **memory-flat profile at any range size**.
 
-### Benchmark Results on Intel i7-11800H (8 Cores / 16 Threads)
+### Benchmark results, segmented engine (i5-6600K, 4 physical threads)
 
-| Range | Single Thread | 16 Threads | Speedup | Primes/Min |
-|-------|--------------|-----------|---------|------------|
-| 1-1M | 0.09s | 0.24s | 0.36x | 19.46M |
-| 1-10M | 0.94s | 0.35s | 2.66x | 112.64M |
-| 1-100M | 22.67s | **4.11s** | **5.52x** | **84.19M** |
+List mode, fresh 2026-12-18 runs (`backend: 'cpu'`), best of 2:
 
-*Benchmarks run on 11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz*
+| Range | 1 thread | 2 threads | 4 threads |
+|-------|---------|-----------|-----------|
+| 1M    | 51 ms   | 51 ms     | 70 ms     |
+| 10M   | 141 ms  | 130 ms    | 136 ms    |
+| 100M  | 967 ms  | 838 ms    | 798 ms    |
 
-**Key Findings:**
-- Uses **all 16 logical threads** (including hyperthreading) for maximum performance
-- Achieves **5.52x speedup** on 1-100M range using hyperthreading
-- Optimal performance at 16 threads for larger ranges
-- Smaller ranges (1M) show overhead due to thread creation cost
+Large spans (count-only, constant ~120 MB process RSS at any span):
 
-### Thread Scaling Analysis (1-100M Range)
+| Range | 4 threads | Primes | Fingerprint |
+|-------|-----------|--------|-------------|
+| 1B ([10B, 11B])   | 1.75 s | 43,336,106 | 2dc4be26 |
+| 2B ([10B, 12B])   | 3.4 s  | 86,503,340 | fb29be26 |
+| ~90B (accidental range during testing!) | tens of seconds | 3,663,006,321 | d7a1c0ce |
 
-| Threads | Time | Speedup | Efficiency |
-|---------|------|---------|------------|
-| 1 | 22.51s | 1.00x | 100% |
-| 2 | 14.77s | 1.52x | 76% |
-| 4 | 8.49s | 2.65x | 66% |
-| 8 | 5.35s | 4.21x | 53% |
-| 12 | 5.58s | 4.03x | 34% |
-| **16** | **5.06s** | **4.45x** | **28%** |
+On the i7-11800H laptop (16 threads), a **1B span takes ~6.3 s** in list mode
+with count verified identical across schedulers (see the shootout doc).
 
-*Note: Efficiency decreases with more threads due to hyperthreading overhead, but total throughput increases*
+**Key findings:**
+- 100M in ~0.8 s at 4 threads; large-span counts at **1.5-2.5 G primes/min**
+- The GPU-less box pays a ~1.4 s WebGPU probe per 'auto' call: pass
+  `backend: 'cpu'` to skip it (counted in the tables above as 'cpu')
+- Count-only mode is memory-flat: the 90B span ran with the same ~120 MB
+  footprint as the 1M run
+- List mode is budget-guarded: `ListBudgetError` fires before workers spawn
+  when the materialized list would exceed `listBudgetBytes` (default 2 GiB)
 
-### Language Performance Comparison
+### Thread scaling (100M, list mode, 4 physical threads)
 
-Relative performance for equivalent prime search operations:
+| Threads | Time | Speedup |
+|---------|------|---------|
+| 1 | 0.97 s | 1.00x |
+| 2 | 0.84 s | 1.15x |
+| 4 | 0.80 s | 1.21x |
+
+Scaling is modest at 100M because the sieve is memory-bandwidth-adjacent at
+these window sizes; larger spans amortize better (2B: 3.4 s single rep).
+
+### Language performance comparison (historical, trial-division engine)
+
+The comparison below dates from the **trial-division** engine; it is kept for
+context. The segmented engine shifts TypeScript further up for range work
+(the numbers in the tables above are current, reproducible with
+`node dist/cli.js <start> <end> max -c`).
 
 | Language | Relative Speed | Notes |
 |----------|---------------|-------|
 | C (optimized) | 5-10x | Native code, manual optimizations |
 | Rust (optimized) | 4-8x | LLVM optimizations, zero-cost abstractions |
-| **TypeScript/V8** | **1x (baseline)** | **This package with 16-thread multithreading** |
+| **TypeScript/V8** | **1x (baseline)** | **This package; segmented engine + multithreading** |
 | Go | 0.8-1.2x | Good concurrency, GC overhead |
 | Java (JIT) | 0.8-1.5x | JIT warmup, GC pauses |
 | Python (CPython) | 0.02-0.05x | 20-50x slower (GIL limitation) |
 | Ruby | ~0.02x | 30-60x slower |
 
-**Key insight**: While C and Rust remain faster in raw single-threaded performance, this TypeScript implementation with multithreading enters the **top tier** of languages for CPU-bound mathematical operations. Combined with V8's excellent JIT compilation and zero-allocation optimizations, it delivers professional-grade performance suitable for production use.
+**Key insight**: While C and Rust remain faster in raw single-threaded
+performance, a segmented sieve multithreaded across worker_threads keeps
+TypeScript in the top tier for prime-range work, with the memory profile no
+GC-language competitor offers at these spans (count-only = constant ~120 MB).
 
 ### Why TypeScript/JavaScript?
 
